@@ -1,5 +1,5 @@
 # Design Decisions
-
+Status: **approved and implemented** (see README.md). Note: lockout is checked right after identity, so a locked agent is blocked for every call.
 Status: **approved, with Pydantic v2 added (D8). Implementation not started.**
 
 Priority: a clean, understandable, well-tested security harness that shows the real interception and enforcement logic, without framework complexity.
