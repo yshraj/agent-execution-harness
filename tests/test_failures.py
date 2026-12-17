@@ -77,3 +77,14 @@ def test_concurrent_denials_are_counted_exactly(policy_dict):
     [t.join() for t in ts]
     assert h.denial_count("agent-analyst-1") == 200 and len(h.audit_log) == 200
     assert h.tools["execute_command"].call_count == 0
+
+
+def test_tool_raising_system_exit_does_not_escape(policy_dict):
+    def boom(a):
+        raise SystemExit(1)
+
+    tools = build_mock_tools()
+    tools["read_document"] = Tool("read_document", "x", tools["read_document"].args_model, boom)
+    h = Harness(Policy.from_dict(policy_dict), tools=tools)
+    r = h.execute(OPERATOR, "read_document", {"collection": "public", "doc_id": "handbook"})
+    assert r.status is Status.ERROR and r.stage is Stage.EXECUTION

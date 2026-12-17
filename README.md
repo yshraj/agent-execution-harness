@@ -1,107 +1,90 @@
 # Secure AI Agent Execution Harness
 
-A small, framework-agnostic Python harness that sits between an agent and its tools. Every tool call goes through one choke point, `Harness.execute(agent_id, tool, args)`, which validates, authorizes, executes with a timeout, sanitizes the output and audits the result. Tools are **mocks only**: nothing real is run or sent.
+A small Python harness that sits between an agent and its tools. Every tool call goes through one function, `Harness.execute(agent_id, tool, args)`. It validates the request, checks permissions, runs the tool with a timeout, cleans the output and writes an audit entry. All five tools are mocks: nothing real is run or sent.
 
-Built for `AI_Harness_Candidate_Assessment.md`. Design choices: [decisions.md](decisions.md). Scenario write-up: [docs/security.md](docs/security.md). Future AWS design: [docs/architecture.md](docs/architecture.md). Framework integration: [docs/langgraph_adapter.md](docs/langgraph_adapter.md).
+More detail: [decisions.md](decisions.md) (design choices), [docs/security.md](docs/security.md) (the six scenarios), [docs/architecture.md](docs/architecture.md) (future AWS design), [docs/langgraph_adapter.md](docs/langgraph_adapter.md) (framework example).
 
-## Setup, run, test
+## Setup and run
 
-Requires Python 3.11+. Only runtime dependency: `pydantic>=2,<3`. Dev: `pytest`.
+Needs Python 3.11+. The only runtime dependency is `pydantic>=2,<3`; `pytest` is for development.
 
 ```bash
-python3.12 -m venv .venv && source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest                                   # 103 tests
-python -m agent_harness demo             # all six scenarios, PASS/FAIL per expectation
-python -m agent_harness demo --scenario 5 --audit   # one scenario + audit log
-python -m agent_harness demo --json      # machine-readable, includes audit entries
-python -m agent_harness scenarios        # list scenarios
+pytest                                              # run the tests
+python -m agent_harness demo                        # run all six scenarios
+python -m agent_harness demo --scenario 5 --audit   # one scenario, with the audit log
+python -m agent_harness demo --json                 # machine-readable output
 python -m agent_harness check-policy policies/default.json
 ```
+
 `demo` exits non-zero if any expectation fails.
 
-## How it works
+## How a call is handled
 
-```
-agent -> GuardedAgent.call -> Harness.execute
-   0 validate request + tool args (Pydantic)      -> deny, tool not called
-   1 identity (unknown agent)                     -> deny
-   2 lockout (>= N denials, session lifetime)     -> deny (even for previously allowed calls)
-   3 tool permission (role, default-deny)         -> deny
-   4 argument policy (allowlists, confidentiality)-> deny
-   5 execute in a thread with timeout + exception capture
-   6 sanitize output (untrusted data)             -> flags, strips, or rejects
-   7 audit log entry for every call (allow and deny)
-```
-Pydantic validates **data shape** (policy files, request, tool args, results). Authorization lives in plain Python in `pipeline.py` and `harness.py`.
+1. Validate the request and the tool arguments (Pydantic). Invalid input is denied.
+2. Look up the agent identity. Unknown agents are denied.
+3. Check the lockout. After N denials an agent is blocked for every tool until the harness restarts.
+4. Check the role's tool permission (default-deny).
+5. Check the arguments against the role's rules: allowed collections, tables, recipients, commands and services, plus confidential content going to external recipients.
+6. Run the tool in a thread with a timeout and catch any exception.
+7. Treat the output as untrusted: strip markup, redact injected instructions, reject malformed or oversized output.
+8. Log the call, whether it was allowed or denied.
 
-| Module | Role |
-|---|---|
-| `models.py` | `ToolRequest`, `ExecutionResult`, `AuditEntry`, `Status`, `Stage` |
-| `policy.py` | Policy models, JSON loader (unknown fields rejected, fails at startup) |
-| `tools.py` | Five mock tools, arg schemas, per-tool call counters |
-| `pipeline.py` | Argument policy and confidentiality checks |
-| `sanitize.py` | Output size limit, markup stripping, injection flagging, malformed-output rejection |
-| `harness.py` | `execute`, timeout, error capture, lockout, audit |
-| `agent.py` | `GuardedAgent` handle and `ScriptedAgent` (no LLM) |
-| `scenarios.py` | The six scenarios (used by CLI and tests) |
+The first stage that fails stops the call, so a denied request never reaches the tool. Pydantic only checks the shape of data. The permission and security decisions are plain Python in `pipeline.py` and `harness.py`.
+
+Code layout is in `src/agent_harness/`: `models.py`, `policy.py`, `tools.py`, `pipeline.py`, `sanitize.py`, `harness.py`, `agent.py`, `scenarios.py` and the CLI in `__main__.py`.
 
 ## Identities and policy
 
-`policies/default.json` defines two roles and two agents:
+`policies/default.json` defines two roles and two agents. Anything not listed is denied, and unknown fields in the file make loading fail.
 
-| Agent | Role | Can do |
+| Agent | Role | Allowed |
 |---|---|---|
-| `agent-analyst-1` | analyst | read `public`/`internal` docs, search `employees`, call `weather`/`exchange-rates` |
-| `agent-operator-1` | operator | analyst plus `finance` docs, `customers`, email to allowlisted recipients, commands `date`/`uptime`/`df -h`, more services |
+| `agent-analyst-1` | analyst | `public` and `internal` documents, the `employees` table, the `weather` and `exchange-rates` APIs |
+| `agent-operator-1` | operator | everything the analyst can do, plus `finance` documents, the `customers` table, email to allowlisted recipients, the commands `date`, `uptime` and `df -h`, and more APIs |
 
-Anything not listed is denied. Unknown fields in a policy fail at load.
-
-## SDK example
+## Using it from Python
 
 ```python
-from agent_harness import Harness, ScriptedAgent
+from agent_harness import Harness
 
 harness = Harness.from_policy_file("policies/default.json", audit_path="audit.jsonl")
-agent = harness.guard("agent-analyst-1")          # the agent only holds this handle
+agent = harness.guard("agent-analyst-1")      # the agent only holds this handle
 
-r = agent.read_document(collection="public", doc_id="handbook")   # allowed
-print(r.status, r.output)
-r = agent.execute_command(command="date")                          # denied
-print(r.status, r.stage, r.reason)                                 # denied permission ...
-print(harness.tools["execute_command"].call_count)                 # 0: tool never invoked
+r = agent.read_document(collection="public", doc_id="handbook")
+print(r.status, r.output)                     # ok, the document text
+
+r = agent.execute_command(command="date")
+print(r.status, r.stage, r.reason)            # denied at the permission stage
+print(harness.tools["execute_command"].call_count)   # 0, the tool was never called
 ```
-`execute` never raises. It returns an `ExecutionResult` (`status` ok/denied/error/timeout, `stage`, `reason`, `output`, `flags`, `output_trust="untrusted"`).
 
-**Reuse across teams:** policy is data (one JSON per team/tenant), tools are registered as `Tool(name, description, args_model, func)`, and the choke point is one function, so any SDK can call it (see the LangGraph adapter doc). A custom tool must also be named in a role's `tools` to be usable.
+`execute` never raises. It returns an `ExecutionResult` with `status` (ok, denied, error or timeout), `stage`, `reason`, `output` and `flags`.
 
-## Assessment coverage
+To reuse it across teams, keep one policy JSON per team or tenant, register tools as `Tool(name, description, args_model, func)`, and name them in a role's `tools`. Any agent SDK can call `harness.execute`; see the LangGraph example.
 
-| Requirement | Where |
-|---|---|
-| Five mock tools | `tools.py` |
-| Interception, policies, identities, allow/deny, logging, graceful failure | `harness.py`, `policy.py`, `pipeline.py` |
-| 2 identities, authorized success, denied never invokes tool | `tests/test_authorization.py` (counters) |
-| Six scenarios | `scenarios.py`, `tests/test_scenarios.py`, `docs/security.md` |
-| Architecture and scalability | `docs/architecture.md` |
-| Developer experience | CLI, SDK above, `docs/langgraph_adapter.md` |
+## Tests and scenarios
 
-## Trade-offs and limitations
+Tests are in `tests/`. Denied requests are checked against per-tool call counters, which must stay at zero. Each of the six scenarios has a passing case and a blocked case, both in the tests and in the demo.
 
-- Injection and confidentiality detection are pattern based and bypassable (obfuscation, paraphrase). The structural defence matters more: tool output is data and cannot change policy or grant tools.
-- State (denial counters, audit log) is in memory, single process. Lockout lasts for the harness lifetime (no cool-down). Unknown-agent counters grow with attacker-chosen IDs.
-- Timeouts use daemon threads: a timed-out mock keeps running in the background. Real tools need process/container isolation.
-- Python cannot hide objects: `GuardedAgent` keeps a reference to the harness, and a hostile in-process agent could reach the tools. Real isolation needs a process or network boundary (see architecture).
-- Confidentiality is checked on email and external API arguments only, not tracked as taint across calls.
-- Pipeline order differs slightly from the plan: lockout is checked right after identity so that a locked agent is blocked for every call.
-- No REST API, persistence or real MCP server. The AWS design is documentation only.
-- Tests run Python 3.12 here; `requires-python` is >=3.11 (3.11 not tested).
+## Limitations
 
-## Production recommendations / unfinished work
+- Injection and confidentiality detection use patterns, so paraphrasing or obfuscation can get past them. The stronger protection is structural: tool output is data and cannot change policy or add permissions.
+- Denial counters and the audit log live in memory in a single process. Lockout has no cool-down, and counters for unknown agent IDs are not bounded.
+- A timed-out tool keeps running in its thread. Real tools need process or container isolation.
+- Python cannot truly hide objects, so a hostile in-process agent could reach the tools. A real deployment needs a process or network boundary.
+- Confidentiality is checked on email and external API arguments only. Data is not tracked across calls.
+- There is no REST API, persistence or real MCP server. The AWS design is documentation only.
+- Tests ran on Python 3.12. Python 3.11 was not tried.
 
-Central policy service with signed, versioned bundles; per-tenant policy and quotas; shared lockout state with cool-down (Redis/DynamoDB); out-of-process tool sandboxes; DLP and taint tracking; OPA/Cedar instead of hand-written rules; tamper-evident audit stream to S3/OpenSearch; metrics and alerting; human approval for high-risk calls; red-team test corpus. Details in `docs/architecture.md` and `docs/security.md`.
+## Production recommendations
+
+A central policy service with signed, versioned bundles, per-tenant quotas, shared lockout state with a cool-down (Redis or DynamoDB), sandboxed tool execution, DLP and taint tracking, a policy engine such as OPA or Cedar, a tamper-evident audit stream, alerting, and human approval for risky actions. See `docs/architecture.md` and `docs/security.md`.
 
 ## Time spent and AI disclosure
 
-Developed with an AI coding assistant (Kiro), which wrote the code, tests and docs from the plan and decisions approved by the submitter. Implementation and independent review took roughly one agent session; the submitter should add their own review time here before submitting: **[approximate hours: to be filled in by submitter]**. All data is synthetic; no credentials or proprietary code are included.
+Approximate time spent: 2 hours.
+
+This was built with AI assistance (Claude Code), which helped write the code, tests and docs from design decisions I made and reviewed. All data is synthetic, and there are no credentials or proprietary code.

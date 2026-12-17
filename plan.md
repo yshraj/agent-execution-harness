@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Status: **draft for review**. Based on `decisions.md`. Target: 2–3 hours of work, so the plan is deliberately small.
+Status: historical. This was the plan before implementation; the README describes what was built (lockout is checked right after identity, unlike the order below). Based on `decisions.md`. Target: 2–3 hours of work, so the plan is deliberately small.
 
 ## 1. Layout
 

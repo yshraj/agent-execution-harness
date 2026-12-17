@@ -28,8 +28,8 @@ Wrote `decisions.md` and had it reviewed. Main choices:
 - Pydantic v2 for validation and typed data only. It does not make security decisions.
 
 ## 4. Prepared the implementation plan
-Wrote `plan.md` with module layout, build order and acceptance checks. Implementation is waiting for review.
+Wrote `plan.md` with module layout, build order and acceptance checks.
 
-## Implementation (done)
-- Built `src/agent_harness` (models, policy, tools, pipeline, sanitize, harness, agent, scenarios, CLI), `policies/default.json`, 103 tests, README and docs (architecture with Mermaid, security scenarios, LangGraph adapter).
-- Verified: `pytest` 103 passed; `python -m agent_harness demo` 34/34 expectations met.
+## 5. Implemented the harness
+- Built `src/agent_harness` (models, policy, tools, pipeline, sanitize, harness, agent, scenarios, CLI), `policies/default.json`, 104 tests, README and docs (architecture with Mermaid, security scenarios, LangGraph adapter).
+- Verified: `pytest` 104 passed; `python -m agent_harness demo` 34/34 expectations met.

@@ -9,14 +9,15 @@ flowchart LR
     A2["Agent: CrewAI / OpenAI SDK"]
     A3["Agent: custom SDK"]
   end
-  A1 & A2 & A3 -->|"tool call + tenant token (mTLS/JWT)"| ALB["ALB + WAF + API Gateway"]
+  A1 & A2 & A3 -->|"tool call + tenant token (mTLS/JWT)"| ALB["WAF + ALB"]
 
   subgraph DP["Data plane (ECS Fargate / EKS, autoscaled, multi-AZ)"]
-    PEP["Harness Gateway = Policy Enforcement Point\nvalidate, authz, arg policy, quotas,\ntimeout, output sanitize"]
+    PEP["Harness Gateway (policy enforcement point)<br/>validate, authorize, argument policy, quotas,<br/>timeout, output sanitizing, audit"]
     MCPGW["MCP Gateway / adapters"]
-    SBX["Tool sandboxes\n(Fargate tasks / Lambda, egress allowlist)"]
+    SBX["Tool sandboxes<br/>(Fargate tasks / Lambda, egress allowlist)"]
   end
   ALB --> PEP
+  TEN["Per-tenant isolation:<br/>token claims, policy, KMS key,<br/>IAM role, Redis prefix, quotas"] -.-> PEP
   PEP --> MCPGW --> MCPS["MCP servers (internal / partner)"]
   PEP --> SBX --> EXT["Enterprise data, email, external APIs"]
   PEP <-->|"lockout, rate limits, quotas"| REDIS[("ElastiCache Redis (per-tenant keys)")]

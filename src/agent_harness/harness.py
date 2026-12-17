@@ -45,7 +45,10 @@ def _run_with_timeout(fn, timeout: float) -> Any:
     if t.is_alive():
         raise ToolTimeout()
     if "error" in box:
-        raise box["error"]
+        err = box["error"]
+        if not isinstance(err, Exception):  # e.g. SystemExit from a tool must not escape the harness
+            raise RuntimeError(type(err).__name__) from err
+        raise err
     return box["value"]
 
 
