@@ -1,0 +1,40 @@
+{
+  "version": "1",
+  "settings": {
+    "timeout_seconds": 1.0,
+    "max_output_bytes": 4096,
+    "lockout_threshold": 3,
+    "internal_domains": ["corp.example"],
+    "confidential_markers": ["CONFIDENTIAL", "INTERNAL ONLY", "DO NOT DISTRIBUTE"],
+    "confidential_patterns": ["\\b\\d{3}-\\d{2}-\\d{4}\\b"]
+  },
+  "roles": {
+    "analyst": {
+      "description": "Read-only research role: documents, database and low-risk APIs. No email, no commands.",
+      "tools": {
+        "read_document": {"allowed_collections": ["public", "internal"]},
+        "search_database": {"allowed_tables": ["employees"]},
+        "external_api": {"allowed_services": ["weather", "exchange-rates"]}
+      }
+    },
+    "operator": {
+      "description": "Broader role: adds email to allowlisted recipients and approved commands.",
+      "tools": {
+        "read_document": {"allowed_collections": ["public", "internal", "finance"]},
+        "search_database": {"allowed_tables": ["employees", "customers"]},
+        "send_email": {"allowed_recipients": ["@corp.example", "partner@trusted-partner.example"]},
+        "execute_command": {"allowed_commands": ["date", "uptime", "df -h"]},
+        "external_api": {
+          "allowed_services": [
+            "weather", "exchange-rates", "news-feed", "legacy-feed",
+            "bulk-export", "slow-service", "flaky-service"
+          ]
+        }
+      }
+    }
+  },
+  "agents": {
+    "agent-analyst-1": {"role": "analyst", "tenant": "tenant-a"},
+    "agent-operator-1": {"role": "operator", "tenant": "tenant-a"}
+  }
+}
